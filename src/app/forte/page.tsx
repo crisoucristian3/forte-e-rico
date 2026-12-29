@@ -70,7 +70,7 @@ function formatarDataBonita(iso: string): string {
   const [y, m, d] = iso.split('-').map(Number);
   const dt = new Date(y, m - 1, d);
   const hoje = formatarDataISO(new Date());
-  if (iso === hoje) return 'Hoje';
+  if (!iso) return 'Hoje';
   return dt.toLocaleDateString('pt-BR', {
     weekday: 'short',
     day: '2-digit',
@@ -79,7 +79,7 @@ function formatarDataBonita(iso: string): string {
 }
 
 export default function FortePage() {
-  const [dataAtual, setDataAtual] = useState<string>(() => formatarDataISO(new Date()));
+  const [dataAtual, setDataAtual] = useState<string>('');
   const [metaCalorias, setMetaCalorias] = useState<number>(2000);
   const [editandoMeta, setEditandoMeta] = useState(false);
 
@@ -113,11 +113,13 @@ export default function FortePage() {
   const [filtroCatalogo, setFiltroCatalogo] = useState('');
 
   useEffect(() => {
-    const salva = localStorage.getItem('forte_meta_calorias');
-    if (salva && Number(salva) > 0) setMetaCalorias(Number(salva));
-  }, []);
+  setDataAtual(formatarDataISO(new Date()));
+  const salva = localStorage.getItem('forte_meta_calorias');
+  if (salva && Number(salva) > 0) setMetaCalorias(Number(salva));
+}, []);
 
   const carregarDados = useCallback(async () => {
+    if (!dataAtual) return;
     setCarregando(true);
     const {
       data: { user },
@@ -175,6 +177,7 @@ export default function FortePage() {
   }, [catalogo, filtroCatalogo]);
 
   function mudarDia(delta: number) {
+    if (!dataAtual) return;
     const [y, m, d] = dataAtual.split('-').map(Number);
     const nova = new Date(y, m - 1, d + delta);
     setDataAtual(formatarDataISO(nova));
