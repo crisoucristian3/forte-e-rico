@@ -67,10 +67,11 @@ function formatarDataISO(date: Date): string {
 }
 
 function formatarDataBonita(iso: string): string {
+  if (!iso) return 'Hoje';
   const [y, m, d] = iso.split('-').map(Number);
   const dt = new Date(y, m - 1, d);
   const hoje = formatarDataISO(new Date());
-  if (!iso) return 'Hoje';
+  if (iso === hoje) return 'Hoje';
   return dt.toLocaleDateString('pt-BR', {
     weekday: 'short',
     day: '2-digit',
