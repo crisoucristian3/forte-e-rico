@@ -1,481 +1,601 @@
 'use client';
 
-import { useEffect, useState, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  BookOpen,
+  Calendar as CalendarIcon,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Circle,
+  Clock,
+  Loader2,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
 import AuthGuard from '@/components/AuthGuard';
 import AppShell from '@/components/AppShell';
 import { supabase } from '@/lib/supabase';
-import { dataHojeISO } from '@/lib/calculos';
-import {
-  GraduationCap,
-  BookOpen,
-  Clock,
-  Target,
-  Plus,
-  Trash2,
-  CheckCircle2,
-} from 'lucide-react';
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-} from 'recharts';
 
-interface Materia {
+type TipoBloco = 'estudo' | 'revisao' | 'prova' | 'tarefa';
+type Prioridade = 'baixa' | 'media' | 'alta';
+
+interface BlocoEstudo {
   id: string;
-  nome: string;
-  meta_horas_semanais: number;
+  data: string;
+  hora_inicio: string;
+  duracao_min: number;
+  materia: string;
+  titulo: string;
+  tipo: TipoBloco;
+  prioridade: Prioridade;
+  concluido: boolean;
 }
 
-interface SessaoEstudo {
-  id: string;
-  materia_id: string;
-  materia_nome: string;
-  data: string;
-  minutos: number;
-  topico: string | null;
-  questoes_feitas: number;
-  questoes_acertadas: number;
+const DIAS_SEMANA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+const TIPO_BADGE: Record<TipoBloco, { label: string; cor: string }> = {
+  estudo: { label: 'Estudo', cor: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  revisao: { label: 'Revisão', cor: 'bg-sky-50 text-sky-700 border-sky-200' },
+  prova: { label: 'Prova', cor: 'bg-rose-50 text-rose-700 border-rose-200' },
+  tarefa: { label: 'Tarefa', cor: 'bg-amber-50 text-amber-700 border-amber-200' },
+};
+
+const PRIORIDADE_COR: Record<Prioridade, string> = {
+  baixa: 'text-slate-500',
+  media: 'text-amber-600',
+  alta: 'text-rose-600 font-semibold',
+};
+
+function formatarISO(ano: number, mesZero: number, dia: number): string {
+  return `${ano}-${String(mesZero + 1).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+}
+
+function formatarDataPorExtenso(iso: string): string {
+  if (!iso) return 'Carregando...';
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('pt-BR', {
+    weekday: 'long',
+    day: '2-digit',
+    month: 'long',
+  });
+}
+
+function formatarDuracao(min: number): string {
+  if (min < 60) return `${min}min`;
+  const h = Math.floor(min / 60);
+  const r = min % 60;
+  return r > 0 ? `${h}h ${r}min` : `${h}h`;
 }
 
 export default function EstudosPage() {
-  const [userId, setUserId] = useState<string | null>(null);
-  const [dataSessao, setDataSessao] = useState('');
+  const [hojeISO, setHojeISO] = useState('');
+  const [dataSelecionada, setDataSelecionada] = useState('');
+  const [mesVisivel, setMesVisivel] = useState<{ ano: number; mes: number } | null>(null);
 
-  // Dados
-  const [materias, setMaterias] = useState<Materia[]>([]);
-  const [sessoes, setSessoes] = useState<SessaoEstudo[]>([]);
+  const [blocosMes, setBlocosMes] = useState<BlocoEstudo[]>([]);
+  const [carregando, setCarregando] = useState(true);
 
-  // Formulário Nova Matéria
-  const [novaMateria, setNovaMateria] = useState('');
-  const [metaHoras, setMetaHoras] = useState('4');
-
-  // Formulário Nova Sessão
-  const [materiaSelecionadaId, setMateriaSelecionadaId] = useState('');
-  const [topico, setTopico] = useState('');
-  const [minutos, setMinutos] = useState('60');
-  const [questoesFeitas, setQuestoesFeitas] = useState('');
-  const [questoesAcertadas, setQuestoesAcertadas] = useState('');
+  // Modal de novo bloco
+  const [modalAberto, setModalAberto] = useState(false);
+  const [horaInicio, setHoraInicio] = useState('19:00');
+  const [duracaoMin, setDuracaoMin] = useState('60');
+  const [materia, setMateria] = useState('');
+  const [titulo, setTitulo] = useState('');
+  const [tipo, setTipo] = useState<TipoBloco>('estudo');
+  const [prioridade, setPrioridade] = useState<Prioridade>('media');
   const [salvando, setSalvando] = useState(false);
 
-  const carregarDados = async (uid: string, hojeISO: string) => {
-    const { data: mats } = await supabase
-      .from('materias_estudo')
-      .select('*')
-      .eq('user_id', uid)
-      .order('nome');
-
-    if (mats) {
-      setMaterias(mats);
-      if (mats.length > 0 && !materiaSelecionadaId) {
-        setMateriaSelecionadaId(mats[0].id);
-      }
-    }
-
-    // Últimos 7 dias
-    const [ano, mes, dia] = hojeISO.split('-').map(Number);
-    const inicio = new Date(ano, mes - 1, dia);
-    inicio.setDate(inicio.getDate() - 6);
-    const dataInicio = inicio.toISOString().split('T')[0];
-
-    const { data: sess } = await supabase
-      .from('sessoes_estudo')
-      .select('*')
-      .eq('user_id', uid)
-      .gte('data', dataInicio)
-      .order('data', { ascending: false })
-      .order('created_at', { ascending: false });
-
-    if (sess) setSessoes(sess);
-  };
-
+  // Inicializa datas apenas no cliente (evita erro de prerender no Next.js)
   useEffect(() => {
-    const hoje = dataHojeISO();
-    setDataSessao(hoje);
-
-    supabase.auth.getUser().then(({ data }) => {
-      if (data.user) {
-        setUserId(data.user.id);
-        carregarDados(data.user.id, hoje);
-      }
-    });
+    const agora = new Date();
+    const iso = formatarISO(agora.getFullYear(), agora.getMonth(), agora.getDate());
+    setHojeISO(iso);
+    setDataSelecionada(iso);
+    setMesVisivel({ ano: agora.getFullYear(), mes: agora.getMonth() });
   }, []);
 
-  const adicionarMateria = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!userId || !novaMateria.trim()) return;
-    setSalvando(true);
+  const carregarMes = useCallback(async () => {
+    if (!mesVisivel) return;
+    setCarregando(true);
 
-    const { error } = await supabase.from('materias_estudo').insert({
-      user_id: userId,
-      nome: novaMateria.trim(),
-      meta_horas_semanais: parseFloat(metaHoras) || 4,
-    });
-
-    if (!error) {
-      setNovaMateria('');
-      setMetaHoras('4');
-      await carregarDados(userId, dataSessao || dataHojeISO());
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      setCarregando(false);
+      return;
     }
-    setSalvando(false);
-  };
 
-  const removerMateria = async (id: string) => {
-    if (!userId) return;
-    await supabase.from('materias_estudo').delete().eq('id', id);
-    await carregarDados(userId, dataSessao || dataHojeISO());
-  };
+    const primeiroDia = formatarISO(mesVisivel.ano, mesVisivel.mes, 1);
+    const ultimoDiaNum = new Date(mesVisivel.ano, mesVisivel.mes + 1, 0).getDate();
+    const ultimoDia = formatarISO(mesVisivel.ano, mesVisivel.mes, ultimoDiaNum);
 
-  const adicionarSessao = async (e: React.FormEvent) => {
+    const { data, error } = await supabase
+      .from('estudos_agenda')
+      .select('*')
+      .eq('user_id', user.id)
+      .gte('data', primeiroDia)
+      .lte('data', ultimoDia)
+      .order('hora_inicio', { ascending: true });
+
+    if (!error && data) {
+      setBlocosMes(data as BlocoEstudo[]);
+    }
+    setCarregando(false);
+  }, [mesVisivel]);
+
+  useEffect(() => {
+    carregarMes();
+  }, [carregarMes]);
+
+  // Mapa de indicadores por dia para desenhar as bolinhas no calendário
+  const indicadoresPorDia = useMemo(() => {
+    const mapa: Record<string, { total: number; concluidos: number; temProva: boolean }> = {};
+    for (const b of blocosMes) {
+      if (!mapa[b.data]) {
+        mapa[b.data] = { total: 0, concluidos: 0, temProva: false };
+      }
+      mapa[b.data].total += 1;
+      if (b.concluido) mapa[b.data].concluidos += 1;
+      if (b.tipo === 'prova') mapa[b.data].temProva = true;
+    }
+    return mapa;
+  }, [blocosMes]);
+
+  const blocosDoDia = useMemo(() => {
+    return blocosMes
+      .filter((b) => b.data === dataSelecionada)
+      .sort((a, b) => a.hora_inicio.localeCompare(b.hora_inicio));
+  }, [blocosMes, dataSelecionada]);
+
+  const resumoDia = useMemo(() => {
+    const total = blocosDoDia.length;
+    const concluidos = blocosDoDia.filter((b) => b.concluido).length;
+    const minutos = blocosDoDia.reduce((acc, b) => acc + Number(b.duracao_min || 0), 0);
+    return { total, concluidos, minutos };
+  }, [blocosDoDia]);
+
+  const celulasCalendario = useMemo(() => {
+    if (!mesVisivel) return [];
+    const primeiroDiaSemana = new Date(mesVisivel.ano, mesVisivel.mes, 1).getDay();
+    const diasNoMes = new Date(mesVisivel.ano, mesVisivel.mes + 1, 0).getDate();
+
+    const celulas: ({ dia: number; iso: string } | null)[] = [];
+    for (let i = 0; i < primeiroDiaSemana; i++) celulas.push(null);
+    for (let dia = 1; dia <= diasNoMes; dia++) {
+      celulas.push({ dia, iso: formatarISO(mesVisivel.ano, mesVisivel.mes, dia) });
+    }
+    return celulas;
+  }, [mesVisivel]);
+
+  const tituloMes = useMemo(() => {
+    if (!mesVisivel) return '';
+    return new Date(mesVisivel.ano, mesVisivel.mes, 1).toLocaleDateString('pt-BR', {
+      month: 'long',
+      year: 'numeric',
+    });
+  }, [mesVisivel]);
+
+  function mudarMes(delta: number) {
+    if (!mesVisivel) return;
+    const nova = new Date(mesVisivel.ano, mesVisivel.mes + delta, 1);
+    setMesVisivel({ ano: nova.getFullYear(), mes: nova.getMonth() });
+  }
+
+  function irParaHoje() {
+    if (!hojeISO) return;
+    const [y, m] = hojeISO.split('-').map(Number);
+    setMesVisivel({ ano: y, mes: m - 1 });
+    setDataSelecionada(hojeISO);
+  }
+
+  function abrirModal() {
+    setHoraInicio('19:00');
+    setDuracaoMin('60');
+    setMateria('');
+    setTitulo('');
+    setTipo('estudo');
+    setPrioridade('media');
+    setModalAberto(true);
+  }
+
+  async function salvarBloco(e: React.FormEvent) {
     e.preventDefault();
-    if (!userId || !materiaSelecionadaId || !minutos) return;
-
-    const materiaObj = materias.find((m) => m.id === materiaSelecionadaId);
-    if (!materiaObj) return;
+    if (!materia.trim() || !titulo.trim() || !dataSelecionada) return;
 
     setSalvando(true);
-    const feitas = parseInt(questoesFeitas) || 0;
-    const acertadas = Math.min(feitas, parseInt(questoesAcertadas) || 0);
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
 
-    const { error } = await supabase.from('sessoes_estudo').insert({
-      user_id: userId,
-      materia_id: materiaObj.id,
-      materia_nome: materiaObj.nome,
-      data: dataSessao,
-      minutos: parseInt(minutos) || 30,
-      topico: topico.trim() || null,
-      questoes_feitas: feitas,
-      questoes_acertadas: acertadas,
-    });
-
-    if (!error) {
-      setTopico('');
-      setMinutos('60');
-      setQuestoesFeitas('');
-      setQuestoesAcertadas('');
-      await carregarDados(userId, dataSessao || dataHojeISO());
+    if (!user) {
+      setSalvando(false);
+      return;
     }
-    setSalvando(false);
-  };
 
-  const removerSessao = async (id: string) => {
-    if (!userId) return;
-    await supabase.from('sessoes_estudo').delete().eq('id', id);
-    await carregarDados(userId, dataSessao || dataHojeISO());
-  };
-
-  // Métricas da semana
-  const { totalHorasSemana, taxaAcerto, totalQuestoes } = useMemo(() => {
-    const mins = sessoes.reduce((acc, s) => acc + Number(s.minutos), 0);
-    const feitas = sessoes.reduce((acc, s) => acc + Number(s.questoes_feitas || 0), 0);
-    const certas = sessoes.reduce((acc, s) => acc + Number(s.questoes_acertadas || 0), 0);
-    return {
-      totalHorasSemana: (mins / 60).toFixed(1),
-      totalQuestoes: feitas,
-      taxaAcerto: feitas > 0 ? Math.round((certas / feitas) * 100) : 0,
-    };
-  }, [sessoes]);
-
-  // Progresso e gráfico por matéria
-  const dadosPorMateria = useMemo(() => {
-    return materias.map((m) => {
-      const mins = sessoes
-        .filter((s) => s.materia_id === m.id)
-        .reduce((acc, s) => acc + Number(s.minutos), 0);
-      const horas = Number((mins / 60).toFixed(1));
-      const percentual = Math.min(100, Math.round((horas / Number(m.meta_horas_semanais)) * 100));
-      return {
-        ...m,
-        horas,
-        percentual,
-      };
+    const { error } = await supabase.from('estudos_agenda').insert({
+      user_id: user.id,
+      data: dataSelecionada,
+      hora_inicio: horaInicio,
+      duracao_min: Math.max(10, Number(duracaoMin) || 60),
+      materia: materia.trim(),
+      titulo: titulo.trim(),
+      tipo,
+      prioridade,
+      concluido: false,
     });
-  }, [materias, sessoes]);
+
+    setSalvando(false);
+    if (!error) {
+      setModalAberto(false);
+      carregarMes();
+    }
+  }
+
+  async function alternarConcluido(bloco: BlocoEstudo) {
+    const novoEstado = !bloco.concluido;
+    setBlocosMes((prev) =>
+      prev.map((b) => (b.id === bloco.id ? { ...b, concluido: novoEstado } : b))
+    );
+    await supabase
+      .from('estudos_agenda')
+      .update({ concluido: novoEstado })
+      .eq('id', bloco.id);
+  }
+
+  async function excluirBloco(id: string) {
+    setBlocosMes((prev) => prev.filter((b) => b.id !== id));
+    await supabase.from('estudos_agenda').delete().eq('id', id);
+  }
 
   return (
     <AuthGuard>
       <AppShell>
-        <div className="space-y-6">
+        <div className="max-w-6xl mx-auto space-y-6 pb-12">
           {/* Cabeçalho */}
-          <div>
-            <h2 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
-              <GraduationCap className="w-6 h-6 text-indigo-600" />
-              Módulo Estudos
-            </h2>
-            <p className="text-sm text-slate-500">
-              Organiza as tuas matérias, metas semanais e desempenho em questões
-            </p>
-          </div>
-
-          {/* Cartões de Análise */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs">
-              <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
-                <span>Estudado (7 dias)</span>
-                <Clock className="w-4 h-4 text-indigo-600" />
-              </div>
-              <p className="text-2xl font-bold text-slate-900 mt-2">
-                {totalHorasSemana} <span className="text-sm font-normal text-slate-500">horas</span>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h1 className="text-2xl font-bold text-slate-900">Agenda de Estudos</h1>
+              <p className="text-sm text-slate-500">
+                Organize suas matérias, revisões e provas no calendário e acompanhe sua rotina diária
               </p>
             </div>
 
-            <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs">
-              <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
-                <span>Precisão em Questões</span>
-                <Target className="w-4 h-4 text-emerald-600" />
-              </div>
-              <p className="text-2xl font-bold text-emerald-600 mt-2">
-                {totalQuestoes > 0 ? `${taxaAcerto}%` : '--'}
-                <span className="text-xs font-normal text-slate-500 ml-2">
-                  ({totalQuestoes} feitas)
-                </span>
-              </p>
-            </div>
-
-            <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs">
-              <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
-                <span>Matérias Ativas</span>
-                <BookOpen className="w-4 h-4 text-indigo-500" />
-              </div>
-              <p className="text-2xl font-bold text-slate-900 mt-2">{materias.length}</p>
-            </div>
-          </div>
-
-          {/* Gestão de Matérias */}
-          <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-5">
-            <h3 className="font-bold text-slate-900">Minhas Matérias e Metas Semanais</h3>
-
-            <form onSubmit={adicionarMateria} className="flex flex-wrap gap-3 items-end">
-              <div className="flex-1 min-w-[200px]">
-                <label className="text-xs font-semibold text-slate-600">Nome da Matéria</label>
-                <input
-                  type="text"
-                  required
-                  value={novaMateria}
-                  onChange={(e) => setNovaMateria(e.target.value)}
-                  placeholder="Ex: Cálculo I, Direito Constitucional, Anatomia..."
-                  className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
-              <div className="w-40">
-                <label className="text-xs font-semibold text-slate-600">Meta semanal (h)</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0.5"
-                  required
-                  value={metaHoras}
-                  onChange={(e) => setMetaHoras(e.target.value)}
-                  className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
+            <div className="flex items-center gap-2 self-start">
               <button
-                type="submit"
-                disabled={salvando}
-                className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold cursor-pointer"
+                onClick={irParaHoje}
+                className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+              >
+                Ir para hoje
+              </button>
+              <button
+                onClick={abrirModal}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition shadow-sm"
               >
                 <Plus className="w-4 h-4" />
-                Adicionar
+                Novo bloco
               </button>
-            </form>
-
-            {dadosPorMateria.length === 0 ? (
-              <p className="text-sm text-slate-400 text-center py-4">
-                Adiciona a tua primeira matéria acima para começar a organizar os estudos.
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {dadosPorMateria.map((m) => (
-                  <div
-                    key={m.id}
-                    className="p-4 rounded-2xl bg-slate-50 border border-slate-100 space-y-2"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-sm text-slate-800">{m.nome}</span>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-semibold text-indigo-700">
-                          {m.horas}h / {m.meta_horas_semanais}h
-                        </span>
-                        <button
-                          onClick={() => removerMateria(m.id)}
-                          className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                          title="Remover matéria"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all duration-500 ${
-                          m.percentual >= 100 ? 'bg-emerald-500' : 'bg-indigo-500'
-                        }`}
-                        style={{ width: `${m.percentual}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+            </div>
           </div>
 
-          {/* Registar Sessão de Estudo */}
-          {materias.length > 0 && (
-            <form
-              onSubmit={adicionarSessao}
-              className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-4"
-            >
-              <h3 className="font-bold text-slate-900">Registar Sessão de Estudo</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">Matéria</label>
-                  <select
-                    value={materiaSelecionadaId}
-                    onChange={(e) => setMateriaSelecionadaId(e.target.value)}
-                    className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white"
-                  >
-                    {materias.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.nome}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+          {/* Grid Principal: Calendário à esquerda + Planner Diário à direita */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Calendário Mensal */}
+            <div className="lg:col-span-5 bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-4">
+              <div className="flex items-center justify-between">
+                <button
+                  onClick={() => mudarMes(-1)}
+                  className="p-2 rounded-xl hover:bg-slate-100 text-slate-600"
+                  aria-label="Mês anterior"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <h2 className="text-sm font-bold text-slate-800 capitalize">
+                  {tituloMes}
+                </h2>
+                <button
+                  onClick={() => mudarMes(1)}
+                  className="p-2 rounded-xl hover:bg-slate-100 text-slate-600"
+                  aria-label="Próximo mês"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
 
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">Tópico / Assunto</label>
-                  <input
-                    type="text"
-                    value={topico}
-                    onChange={(e) => setTopico(e.target.value)}
-                    placeholder="Ex: Derivadas, Cap. 3..."
-                    className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
+              <div className="grid grid-cols-7 gap-1 text-center">
+                {DIAS_SEMANA.map((d) => (
+                  <div key={d} className="text-[11px] font-semibold text-slate-400 py-1">
+                    {d}
+                  </div>
+                ))}
 
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">Tempo (minutos)</label>
-                  <input
-                    type="number"
-                    min="5"
-                    required
-                    value={minutos}
-                    onChange={(e) => setMinutos(e.target.value)}
-                    className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
+                {celulasCalendario.map((celula, idx) => {
+                  if (!celula) return <div key={`vazio-${idx}`} />;
 
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">
-                    Questões (Feitas / Certas)
-                  </label>
-                  <div className="flex gap-2 mt-1">
-                    <input
-                      type="number"
-                      min="0"
-                      value={questoesFeitas}
-                      onChange={(e) => setQuestoesFeitas(e.target.value)}
-                      placeholder="Feitas"
-                      className="w-1/2 px-2.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-                    />
-                    <input
-                      type="number"
-                      min="0"
-                      value={questoesAcertadas}
-                      onChange={(e) => setQuestoesAcertadas(e.target.value)}
-                      placeholder="Certas"
-                      className="w-1/2 px-2.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-                    />
+                  const info = indicadoresPorDia[celula.iso];
+                  const selecionado = celula.iso === dataSelecionada;
+                  const ehHoje = celula.iso === hojeISO;
+
+                  let corBolinha = '';
+                  if (info) {
+                    if (info.temProva) corBolinha = 'bg-rose-500';
+                    else if (info.concluidos === info.total) corBolinha = 'bg-emerald-500';
+                    else corBolinha = 'bg-amber-500';
+                  }
+
+                  return (
+                    <button
+                      key={celula.iso}
+                      onClick={() => setDataSelecionada(celula.iso)}
+                      className={`relative h-11 rounded-2xl flex flex-col items-center justify-center text-sm transition ${
+                        selecionado
+                          ? 'bg-emerald-600 text-white font-bold shadow-sm'
+                          : ehHoje
+                          ? 'bg-emerald-50 text-emerald-700 font-bold border border-emerald-200'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span>{celula.dia}</span>
+                      {info && (
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full mt-0.5 ${
+                            selecionado ? 'bg-white' : corBolinha
+                          }`}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Legenda */}
+              <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-slate-100 text-[11px] text-slate-500">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-amber-500" /> Pendente
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500" /> Concluído
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-rose-500" /> Prova
+                </span>
+              </div>
+            </div>
+
+            {/* Planner Diário (Agenda do dia selecionado) */}
+            <div className="lg:col-span-7 bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                    <CalendarIcon className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900 capitalize">
+                      {formatarDataPorExtenso(dataSelecionada)}
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      {resumoDia.concluidos}/{resumoDia.total} concluídos ·{' '}
+                      {formatarDuracao(resumoDia.minutos)} planejados
+                    </p>
                   </div>
                 </div>
 
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">Data</label>
-                  <input
-                    type="date"
-                    required
-                    value={dataSessao}
-                    onChange={(e) => setDataSessao(e.target.value)}
-                    className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
+                <button
+                  onClick={abrirModal}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold hover:bg-emerald-100 transition"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Adicionar neste dia
+                </button>
               </div>
 
-              <button
-                type="submit"
-                disabled={salvando}
-                className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold cursor-pointer"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                Guardar Sessão
-              </button>
-            </form>
-          )}
-
-          {/* Histórico + Gráfico */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-3">
-              <h3 className="font-bold text-slate-900">Sessões Recentes (7 dias)</h3>
-              {sessoes.length === 0 ? (
-                <p className="text-sm text-slate-400 py-8 text-center">
-                  Nenhuma sessão registada nos últimos 7 dias.
-                </p>
+              {carregando ? (
+                <div className="flex justify-center py-12 text-slate-400">
+                  <Loader2 className="w-6 h-6 animate-spin" />
+                </div>
+              ) : blocosDoDia.length === 0 ? (
+                <div className="text-center py-12 space-y-2">
+                  <BookOpen className="w-8 h-8 text-slate-300 mx-auto" />
+                  <p className="text-sm font-medium text-slate-600">
+                    Nenhum bloco agendado para este dia
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    Clique em &quot;Adicionar neste dia&quot; para montar sua rotina.
+                  </p>
+                </div>
               ) : (
-                <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-                  {sessoes.map((s) => (
-                    <div
-                      key={s.id}
-                      className="flex items-center justify-between p-3 rounded-2xl bg-slate-50"
-                    >
-                      <div>
-                        <p className="text-sm font-semibold text-slate-800">
-                          {s.materia_nome}
-                          {s.topico ? ` — ${s.topico}` : ''}
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          {s.data}
-                          {s.questoes_feitas > 0 &&
-                            ` • ${s.questoes_acertadas}/${s.questoes_feitas} acertos`}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <span className="text-sm font-bold text-indigo-600">{s.minutos} min</span>
+                <div className="space-y-3">
+                  {blocosDoDia.map((bloco) => {
+                    const badge = TIPO_BADGE[bloco.tipo] || TIPO_BADGE.estudo;
+                    return (
+                      <div
+                        key={bloco.id}
+                        className={`flex items-start gap-3 p-4 rounded-2xl border transition ${
+                          bloco.concluido
+                            ? 'bg-slate-50/70 border-slate-200/70 opacity-75'
+                            : 'bg-white border-slate-200 hover:border-emerald-300'
+                        }`}
+                      >
                         <button
-                          onClick={() => removerSessao(s.id)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                          onClick={() => alternarConcluido(bloco)}
+                          className="mt-0.5 text-emerald-600 hover:scale-105 transition"
+                          aria-label="Marcar como concluído"
+                        >
+                          {bloco.concluido ? (
+                            <CheckCircle2 className="w-5 h-5" />
+                          ) : (
+                            <Circle className="w-5 h-5 text-slate-300 hover:text-emerald-500" />
+                          )}
+                        </button>
+
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-lg">
+                              <Clock className="w-3 h-3 text-slate-500" />
+                              {bloco.hora_inicio} · {formatarDuracao(bloco.duracao_min)}
+                            </span>
+                            <span
+                              className={`text-[11px] font-semibold px-2 py-0.5 rounded-lg border ${badge.cor}`}
+                            >
+                              {badge.label}
+                            </span>
+                            <span className="text-xs font-semibold text-emerald-700">
+                              {bloco.materia}
+                            </span>
+                          </div>
+
+                          <p
+                            className={`text-sm font-medium ${
+                              bloco.concluido
+                                ? 'line-through text-slate-400'
+                                : 'text-slate-800'
+                            }`}
+                          >
+                            {bloco.titulo}
+                          </p>
+
+                          <p className={`text-[11px] capitalize ${PRIORIDADE_COR[bloco.prioridade]}`}>
+                            Prioridade {bloco.prioridade}
+                          </p>
+                        </div>
+
+                        <button
+                          onClick={() => excluirBloco(bloco.id)}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                          aria-label="Excluir bloco"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-3">
-              <h3 className="font-bold text-slate-900">Horas por Matéria (7 dias)</h3>
-              {dadosPorMateria.length === 0 ? (
-                <p className="text-sm text-slate-400 py-8 text-center">
-                  Adiciona matérias e sessões para ver o gráfico.
-                </p>
-              ) : (
-                <div className="h-64 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={dadosPorMateria}>
-                      <XAxis dataKey="nome" tick={{ fontSize: 12 }} />
-                      <YAxis tick={{ fontSize: 12 }} />
-                      <Tooltip formatter={(val: unknown) => `${val} h`} />
-                      <Bar dataKey="horas" fill="#4f46e5" radius={[8, 8, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
+                    );
+                  })}
                 </div>
               )}
             </div>
           </div>
         </div>
+
+        {/* Modal Novo Bloco */}
+        {modalAberto && (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-3xl w-full max-w-md shadow-xl border border-slate-200 p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900">Novo bloco na agenda</h3>
+                  <p className="text-xs text-slate-500 capitalize">
+                    {formatarDataPorExtenso(dataSelecionada)}
+                  </p>
+                </div>
+                <button
+                  onClick={() => setModalAberto(false)}
+                  className="p-2 rounded-xl hover:bg-slate-100 text-slate-500"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={salvarBloco} className="space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Horário
+                    </label>
+                    <input
+                      type="time"
+                      required
+                      value={horaInicio}
+                      onChange={(e) => setHoraInicio(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Duração (minutos)
+                    </label>
+                    <input
+                      type="number"
+                      min={10}
+                      step={5}
+                      required
+                      value={duracaoMin}
+                      onChange={(e) => setDuracaoMin(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Matéria
+                  </label>
+                  <input
+                    required
+                    value={materia}
+                    onChange={(e) => setMateria(e.target.value)}
+                    placeholder="Ex: Matemática, Português, Direito..."
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Conteúdo / Tarefa
+                  </label>
+                  <input
+                    required
+                    value={titulo}
+                    onChange={(e) => setTitulo(e.target.value)}
+                    placeholder="Ex: Funções do 2º grau + 15 exercícios"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Tipo
+                    </label>
+                    <select
+                      value={tipo}
+                      onChange={(e) => setTipo(e.target.value as TipoBloco)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                    >
+                      <option value="estudo">Estudo</option>
+                      <option value="revisao">Revisão</option>
+                      <option value="prova">Prova</option>
+                      <option value="tarefa">Tarefa</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Prioridade
+                    </label>
+                    <select
+                      value={prioridade}
+                      onChange={(e) => setPrioridade(e.target.value as Prioridade)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                    >
+                      <option value="baixa">Baixa</option>
+                      <option value="media">Média</option>
+                      <option value="alta">Alta</option>
+                    </select>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={salvando}
+                  className="w-full py-2.5 rounded-2xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50 transition inline-flex items-center justify-center gap-2 mt-2"
+                >
+                  {salvando && <Loader2 className="w-4 h-4 animate-spin" />}
+                  Salvar na agenda
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
       </AppShell>
     </AuthGuard>
   );
