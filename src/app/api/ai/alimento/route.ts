@@ -29,7 +29,12 @@ const BASE_RAPIDA: Record<string, AlimentoIA> = {
   aveia: { nome: 'Aveia em flocos', quantidade: '2 colheres (30g)', calorias: 118, proteinas: 4.2, carboidratos: 20, gorduras: 2.5 },
 };
 
-const MODELOS = ['gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-flash-latest'];
+const MODELOS = [
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-2.0-flash',
+];
 
 function normalizar(texto: string): string {
   return texto
@@ -82,10 +87,13 @@ export async function POST(request: NextRequest) {
             body: JSON.stringify({
               contents: [{ parts: [{ text: prompt }] }],
               generationConfig: {
-                responseMimeType: 'application/json',
-                temperature: 0.1,
-                maxOutputTokens: 150,
-              },
+  responseMimeType: 'application/json',
+  temperature: 0.1,
+  maxOutputTokens: 150,
+  ...(modelo.startsWith('gemini-2.5')
+    ? { thinkingConfig: { thinkingBudget: 0 } }
+    : {}),
+},
             }),
           }
         );
