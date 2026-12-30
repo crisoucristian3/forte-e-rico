@@ -3,14 +3,16 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
-import { LayoutDashboard, Flame, Wallet, LogOut, Sparkles,GraduationCap, } from 'lucide-react';
+import { LayoutDashboard, Flame, Wallet, LogOut, Sparkles, GraduationCap, BarChart3 } from 'lucide-react';
 
 const LINKS = [
   { href: '/', label: 'Visão Geral', icon: LayoutDashboard },
   { href: '/forte', label: 'Forte (Calorias)', icon: Flame },
   { href: '/rico', label: 'Rico (Finanças)', icon: Wallet },
   { href: '/estudos', label: 'Estudos (Acadêmico)', icon: GraduationCap },
+  { href: '/relatorios', label: 'Relatórios', icon: BarChart3 },
 ];
+  
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
