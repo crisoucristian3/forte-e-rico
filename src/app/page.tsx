@@ -69,30 +69,40 @@ export default function HomePage() {
             .eq('user_id', user.id)
             .maybeSingle(),
           supabase
-            .from('refeicoes')
-            .select('calorias')
-            .eq('user_id', user.id)
-            .eq('data', hoje),
+  .from('refeicao_itens')
+  .select('calorias')
+  .eq('user_id', user.id)
+  .eq('data', hoje),
           supabase
             .from('transacoes')
             .select('tipo, valor')
             .eq('user_id', user.id)
             .gte('data', inicioMes)
             .lte('data', fimMes),
-          supabase
-            .from('materias_estudo')
-            .select('meta_horas_semanais')
-            .eq('user_id', user.id),
-          supabase
-            .from('sessoes_estudo')
-            .select('minutos, questoes_feitas, questoes_acertadas')
-            .eq('user_id', user.id)
-            .gte('data', inicioSemana),
+                  supabase
+          .from('estudos_agenda')
+          .select('duracao_min')
+          .eq('user_id', user.id)
+          .gte('data', inicioSemana)
+          .lte('data', hoje),
+        supabase
+          .from('estudos_agenda')
+          .select('duracao_min')
+          .eq('user_id', user.id)
+          .eq('concluido', true)
+          .gte('data', inicioSemana)
+          .lte('data', hoje),
+
         ]);
 
-      if (perfilRes.data?.meta_calorica_diaria) {
-        setMetaCalorica(Number(perfilRes.data.meta_calorica_diaria));
-      }
+     
+        const metaLocal = Number(localStorage.getItem('forte_meta_calorias'));
+if (metaLocal > 0) {
+  setMetaCalorica(metaLocal);
+} else if (perfilRes.data?.meta_calorica_diaria) {
+  setMetaCalorica(Number(perfilRes.data.meta_calorica_diaria));
+}
+
 
       if (refeicoesRes.data) {
         const somaKcal = refeicoesRes.data.reduce(
@@ -113,27 +123,22 @@ export default function HomePage() {
         setDespesasMes(desp);
       }
 
-      if (materiasRes.data) {
-        const metaTotal = materiasRes.data.reduce(
-          (acc, m) => acc + Number(m.meta_horas_semanais || 0),
+           if (materiasRes.data) {
+        const minPlaneados = materiasRes.data.reduce(
+          (acc, m) => acc + Number(m.duracao_min || 0),
           0
         );
-        setMetaHorasSemana(metaTotal);
+        setMetaHorasSemana(Number((minPlaneados / 60).toFixed(1)));
       }
 
       if (sessoesRes.data) {
         const mins = sessoesRes.data.reduce(
-          (acc, s) => acc + Number(s.minutos || 0),
+          (acc, s) => acc + Number(s.duracao_min || 0),
           0
         );
-        const feitas = sessoesRes.data.reduce(
-          (acc, s) => acc + Number(s.questoes_feitas || 0),
-          0
-        );
-        const certas = sessoesRes.data.reduce(
-          (acc, s) => acc + Number(s.questoes_acertadas || 0),
-          0
-        );
+        const feitas = 0;
+        const certas = 0;
+
         setHorasEstudadas(Number((mins / 60).toFixed(1)));
         setTotalQuestoes(feitas);
         setTaxaAcerto(feitas > 0 ? Math.round((certas / feitas) * 100) : 0);
