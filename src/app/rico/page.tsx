@@ -1,35 +1,37 @@
 'use client';
 
-import { useEffect, useState, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowDownCircle,
+  ArrowUpCircle,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Loader2,
+  Pencil,
+  Plus,
+  Repeat,
+  Trash2,
+  Wallet,
+  X,
+} from 'lucide-react';
 import AuthGuard from '@/components/AuthGuard';
 import AppShell from '@/components/AppShell';
 import { supabase } from '@/lib/supabase';
-import { dataHojeISO } from '@/lib/calculos';
-import {
-  Wallet,
-  TrendingUp,
-  TrendingDown,
-  Plus,
-  Trash2,
-  Lightbulb,
-  PiggyBank,
-} from 'lucide-react';
-import {
-  ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell,
-  Tooltip,
-  Legend,
-} from 'recharts';
+
+type TipoTransacao = 'receita' | 'despesa';
+type StatusTransacao = 'pago' | 'a_receber';
 
 interface Transacao {
   id: string;
-  data: string;
-  tipo: 'receita' | 'despesa';
-  categoria: string;
   descricao: string;
   valor: number;
+  tipo: TipoTransacao;
+  categoria: string;
+  data: string;
+  recorrente: boolean;
+  status: StatusTransacao;
 }
 
 const CATEGORIAS_DESPESA = [
@@ -37,26 +39,32 @@ const CATEGORIAS_DESPESA = [
   'Moradia',
   'Transporte',
   'Saúde',
-  'Lazer',
   'Educação',
+  'Lazer',
+  'Empréstimo',
   'Assinaturas',
   'Outros',
 ];
 
-const CATEGORIAS_RECEITA = ['Salário', 'Freelance', 'Investimentos', 'Extra', 'Outros'];
-
-const CORES_GRAFICO = [
-  '#10b981',
-  '#f97316',
-  '#3b82f6',
-  '#8b5cf6',
-  '#ec4899',
-  '#eab308',
-  '#14b8a6',
-  '#64748b',
+const CATEGORIAS_RECEITA = [
+  'Salário',
+  'Freelance',
+  'Investimentos',
+  'Reembolso / Empréstimo',
+  'Outros',
 ];
 
-function formatarMoeda(valor: number) {
+function formatarISO(ano: number, mesZero: number, dia: number): string {
+  return `${ano}-${String(mesZero + 1).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+}
+
+function formatarDataBR(iso: string): string {
+  if (!iso || !iso.includes('-')) return iso;
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+function formatarMoeda(valor: number): string {
   return valor.toLocaleString('pt-BR', {
     style: 'currency',
     currency: 'BRL',
@@ -64,378 +72,597 @@ function formatarMoeda(valor: number) {
 }
 
 export default function RicoPage() {
-  const [userId, setUserId] = useState<string | null>(null);
-  const [mesSelecionado, setMesSelecionado] = useState('');
-  const [dataTransacao, setDataTransacao] = useState('');
+  const [hojeISO, setHojeISO] = useState('');
+  const [mesVisivel, setMesVisivel] = useState<{ ano: number; mes: number } | null>(null);
+  const [transacoes, setTransacoes] = useState<Transacao[]>([]);
+  const [carregando, setCarregando] = useState(true);
+  const [repetindo, setRepetindo] = useState(false);
 
-  // Formulário
-  const [tipo, setTipo] = useState<'receita' | 'despesa'>('despesa');
-  const [categoria, setCategoria] = useState('Alimentação');
+  // Modal de criar / editar
+  const [modalAberto, setModalAberto] = useState(false);
+  const [editandoId, setEditandoId] = useState<string | null>(null);
   const [descricao, setDescricao] = useState('');
   const [valor, setValor] = useState('');
+  const [tipo, setTipo] = useState<TipoTransacao>('despesa');
+  const [categoria, setCategoria] = useState('Alimentação');
+  const [data, setData] = useState('');
+  const [recorrente, setRecorrente] = useState(false);
+  const [status, setStatus] = useState<StatusTransacao>('pago');
   const [salvando, setSalvando] = useState(false);
 
-  // Lista
-  const [transacoes, setTransacoes] = useState<Transacao[]>([]);
-
-  const carregarTransacoes = async (uid: string, mes: string) => {
-    if (!mes) return;
-    const inicio = `${mes}-01`;
-    const [ano, m] = mes.split('-').map(Number);
-    const ultimoDia = new Date(ano, m, 0).getDate();
-    const fim = `${mes}-${String(ultimoDia).padStart(2, '0')}`;
-
-    const { data } = await supabase
-      .from('transacoes')
-      .select('*')
-      .eq('user_id', uid)
-      .gte('data', inicio)
-      .lte('data', fim)
-      .order('data', { ascending: false })
-      .order('created_at', { ascending: false });
-
-    if (data) setTransacoes(data);
-  };
-
   useEffect(() => {
-    const hoje = dataHojeISO();
-    const mesAtual = hoje.slice(0, 7);
-    setDataTransacao(hoje);
-    setMesSelecionado(mesAtual);
-
-    supabase.auth.getUser().then(({ data }) => {
-      if (data.user) {
-        setUserId(data.user.id);
-        carregarTransacoes(data.user.id, mesAtual);
-      }
-    });
+    const agora = new Date();
+    const iso = formatarISO(agora.getFullYear(), agora.getMonth(), agora.getDate());
+    setHojeISO(iso);
+    setData(iso);
+    setMesVisivel({ ano: agora.getFullYear(), mes: agora.getMonth() });
   }, []);
 
-  useEffect(() => {
-    if (userId && mesSelecionado) {
-      carregarTransacoes(userId, mesSelecionado);
-    }
-  }, [userId, mesSelecionado]);
-
-  const handleTrocarTipo = (novoTipo: 'receita' | 'despesa') => {
-    setTipo(novoTipo);
-    setCategoria(novoTipo === 'despesa' ? CATEGORIAS_DESPESA[0] : CATEGORIAS_RECEITA[0]);
-  };
-
-  const adicionarTransacao = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!userId || !descricao.trim() || !valor) return;
-    setSalvando(true);
-
-    const { error } = await supabase.from('transacoes').insert({
-      user_id: userId,
-      data: dataTransacao,
-      tipo,
-      categoria,
-      descricao: descricao.trim(),
-      valor: parseFloat(valor),
+  const tituloMes = useMemo(() => {
+    if (!mesVisivel) return '';
+    return new Date(mesVisivel.ano, mesVisivel.mes, 1).toLocaleDateString('pt-BR', {
+      month: 'long',
+      year: 'numeric',
     });
+  }, [mesVisivel]);
 
-    if (!error) {
-      setDescricao('');
-      setValor('');
-      await carregarTransacoes(userId, mesSelecionado);
+  const carregarMes = useCallback(async () => {
+    if (!mesVisivel) return;
+    setCarregando(true);
+
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      setCarregando(false);
+      return;
     }
-    setSalvando(false);
-  };
 
-  const removerTransacao = async (id: string) => {
-    if (!userId) return;
-    await supabase.from('transacoes').delete().eq('id', id);
-    await carregarTransacoes(userId, mesSelecionado);
-  };
+    const inicioMes = formatarISO(mesVisivel.ano, mesVisivel.mes, 1);
+    const ultimoDia = new Date(mesVisivel.ano, mesVisivel.mes + 1, 0).getDate();
+    const fimMes = formatarISO(mesVisivel.ano, mesVisivel.mes, ultimoDia);
 
-  const { totalReceitas, totalDespesas, saldo } = useMemo(() => {
-    const receitas = transacoes
-      .filter((t) => t.tipo === 'receita')
-      .reduce((acc, t) => acc + Number(t.valor), 0);
-    const despesas = transacoes
-      .filter((t) => t.tipo === 'despesa')
-      .reduce((acc, t) => acc + Number(t.valor), 0);
+    const { data: rows } = await supabase
+      .from('transacoes')
+      .select('*')
+      .eq('user_id', user.id)
+      .gte('data', inicioMes)
+      .lte('data', fimMes)
+      .order('data', { ascending: false });
+
+    const normalizadas: Transacao[] = ((rows as Record<string, unknown>[]) || []).map((r) => ({
+      id: String(r.id),
+      descricao: String(r.descricao || ''),
+      valor: Math.abs(Number(r.valor || 0)),
+      tipo: String(r.tipo || 'despesa').toLowerCase().includes('receita') ? 'receita' : 'despesa',
+      categoria: String(r.categoria || 'Outros'),
+      data: String(r.data || ''),
+      recorrente: Boolean(r.recorrente),
+      status: r.status === 'a_receber' ? 'a_receber' : 'pago',
+    }));
+
+    setTransacoes(normalizadas);
+    setCarregando(false);
+  }, [mesVisivel]);
+
+  useEffect(() => {
+    carregarMes();
+  }, [carregarMes]);
+
+  const resumo = useMemo(() => {
+    let receitas = 0;
+    let despesas = 0;
+    let aReceber = 0;
+
+    for (const t of transacoes) {
+      if (t.status === 'a_receber') {
+        aReceber += t.valor;
+      } else if (t.tipo === 'receita') {
+        receitas += t.valor;
+      } else {
+        despesas += t.valor;
+      }
+    }
+
     return {
-      totalReceitas: receitas,
-      totalDespesas: despesas,
+      receitas,
+      despesas,
+      aReceber,
       saldo: receitas - despesas,
     };
   }, [transacoes]);
 
-  const dadosGrafico = useMemo(() => {
-    const mapa: Record<string, number> = {};
-    transacoes
-      .filter((t) => t.tipo === 'despesa')
-      .forEach((t) => {
-        mapa[t.categoria] = (mapa[t.categoria] || 0) + Number(t.valor);
+  function mudarMes(delta: number) {
+    if (!mesVisivel) return;
+    const nova = new Date(mesVisivel.ano, mesVisivel.mes + delta, 1);
+    setMesVisivel({ ano: nova.getFullYear(), mes: nova.getMonth() });
+  }
+
+  function abrirModalNovo() {
+    setEditandoId(null);
+    setDescricao('');
+    setValor('');
+    setTipo('despesa');
+    setCategoria('Alimentação');
+    setData(hojeISO);
+    setRecorrente(false);
+    setStatus('pago');
+    setModalAberto(true);
+  }
+
+  function abrirModalEditar(t: Transacao) {
+    setEditandoId(t.id);
+    setDescricao(t.descricao);
+    setValor(String(t.valor));
+    setTipo(t.tipo);
+    setCategoria(t.categoria);
+    setData(t.data);
+    setRecorrente(t.recorrente);
+    setStatus(t.status);
+    setModalAberto(true);
+  }
+
+  async function salvarTransacao(e: React.FormEvent) {
+    e.preventDefault();
+    const valorNum = Number(valor.replace(',', '.'));
+    if (!descricao.trim() || isNaN(valorNum) || valorNum <= 0 || !data) return;
+
+    setSalvando(true);
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      setSalvando(false);
+      return;
+    }
+
+    const payload = {
+      user_id: user.id,
+      descricao: descricao.trim(),
+      valor: valorNum,
+      tipo,
+      categoria,
+      data,
+      recorrente,
+      status,
+    };
+
+    const { error } = editandoId
+      ? await supabase.from('transacoes').update(payload).eq('id', editandoId)
+      : await supabase.from('transacoes').insert(payload);
+
+    setSalvando(false);
+    if (!error) {
+      setModalAberto(false);
+      carregarMes();
+    }
+  }
+
+  async function marcarComoRecebido(t: Transacao) {
+    setTransacoes((prev) =>
+      prev.map((item) =>
+        item.id === t.id ? { ...item, status: 'pago', tipo: 'receita' } : item
+      )
+    );
+    await supabase
+      .from('transacoes')
+      .update({ status: 'pago', tipo: 'receita' })
+      .eq('id', t.id);
+  }
+
+  async function excluirTransacao(id: string) {
+    setTransacoes((prev) => prev.filter((t) => t.id !== id));
+    await supabase.from('transacoes').delete().eq('id', id);
+  }
+
+  async function repetirRecorrentesMesAnterior() {
+    if (!mesVisivel) return;
+    setRepetindo(true);
+
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      setRepetindo(false);
+      return;
+    }
+
+    const mesAntDate = new Date(mesVisivel.ano, mesVisivel.mes - 1, 1);
+    const inicioAnt = formatarISO(mesAntDate.getFullYear(), mesAntDate.getMonth(), 1);
+    const fimAnt = formatarISO(
+      mesAntDate.getFullYear(),
+      mesAntDate.getMonth(),
+      new Date(mesAntDate.getFullYear(), mesAntDate.getMonth() + 1, 0).getDate()
+    );
+
+    const { data: anteriores } = await supabase
+      .from('transacoes')
+      .select('descricao, valor, tipo, categoria, data, status')
+      .eq('user_id', user.id)
+      .eq('recorrente', true)
+      .gte('data', inicioAnt)
+      .lte('data', fimAnt);
+
+    if (anteriores && anteriores.length > 0) {
+      const ultimoDiaAtual = new Date(mesVisivel.ano, mesVisivel.mes + 1, 0).getDate();
+      const novos = anteriores.map((item) => {
+        const diaOriginal = Number(String(item.data).split('-')[2] || 1);
+        const diaAjustado = Math.min(diaOriginal, ultimoDiaAtual);
+        return {
+          user_id: user.id,
+          descricao: item.descricao,
+          valor: item.valor,
+          tipo: item.tipo,
+          categoria: item.categoria,
+          data: formatarISO(mesVisivel.ano, mesVisivel.mes, diaAjustado),
+          recorrente: true,
+          status: item.status || 'pago',
+        };
       });
-    return Object.entries(mapa)
-      .map(([name, value]) => ({ name, value: Number(value.toFixed(2)) }))
-      .sort((a, b) => b.value - a.value);
-  }, [transacoes]);
 
-  const dicaFinanceira = useMemo(() => {
-    if (transacoes.length === 0) {
-      return 'Regista as tuas primeiras receitas e despesas deste mês para receberes uma análise personalizada.';
+      await supabase.from('transacoes').insert(novos);
+      await carregarMes();
     }
-    if (saldo < 0) {
-      return `Atenção: as tuas despesas ultrapassaram as receitas em ${formatarMoeda(Math.abs(saldo))}. Revê a categoria "${dadosGrafico[0]?.name || 'principal'}" para recuperar o equilíbrio.`;
-    }
-    if (totalReceitas > 0) {
-      const taxaPoupanca = Math.round((saldo / totalReceitas) * 100);
-      if (taxaPoupanca >= 20) {
-        return `Excelente disciplina! Estás a poupar ${taxaPoupanca}% da tua receita este mês (${formatarMoeda(saldo)}).`;
-      }
-      return `Estás no azul com ${formatarMoeda(saldo)} de saldo (${taxaPoupanca}% da receita). Tenta aproximar-te dos 20% reduzindo gastos em "${dadosGrafico[0]?.name || 'Lazer'}".`;
-    }
-    return `Total de despesas registadas: ${formatarMoeda(totalDespesas)}. Regista também as tuas receitas para acompanhar o saldo real.`;
-  }, [transacoes.length, saldo, totalReceitas, totalDespesas, dadosGrafico]);
 
-  const categoriasAtuais = tipo === 'despesa' ? CATEGORIAS_DESPESA : CATEGORIAS_RECEITA;
+    setRepetindo(false);
+  }
+
+  const categoriasAtuais = tipo === 'receita' ? CATEGORIAS_RECEITA : CATEGORIAS_DESPESA;
 
   return (
     <AuthGuard>
       <AppShell>
-        <div className="space-y-6">
+        <div className="max-w-6xl mx-auto space-y-6 pb-12">
           {/* Cabeçalho */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h2 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
-                <Wallet className="w-6 h-6 text-emerald-600" />
-                Módulo Rico
-              </h2>
+              <h1 className="text-2xl font-bold text-slate-900">Módulo Rico</h1>
               <p className="text-sm text-slate-500">
-                Controlo de receitas, despesas e estabilidade financeira
-              </p>
-            </div>
-            <input
-              type="month"
-              value={mesSelecionado}
-              onChange={(e) => setMesSelecionado(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm font-medium"
-            />
-          </div>
-
-          {/* Cartões de Resumo */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs">
-              <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
-                <span>Receitas</span>
-                <TrendingUp className="w-4 h-4 text-emerald-600" />
-              </div>
-              <p className="text-2xl font-bold text-emerald-600 mt-2">
-                {formatarMoeda(totalReceitas)}
+                Controle suas receitas, despesas recorrentes e valores a receber
               </p>
             </div>
 
-            <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs">
-              <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
-                <span>Despesas</span>
-                <TrendingDown className="w-4 h-4 text-rose-500" />
+            <div className="flex flex-wrap items-center gap-2 self-start">
+              <div className="inline-flex items-center gap-1 bg-white border border-slate-200 rounded-2xl p-1 shadow-xs">
+                <button
+                  onClick={() => mudarMes(-1)}
+                  className="p-2 rounded-xl hover:bg-slate-100 text-slate-600"
+                  aria-label="Mês anterior"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="px-3 text-xs font-bold text-slate-700 capitalize min-w-[125px] text-center">
+                  {tituloMes}
+                </span>
+                <button
+                  onClick={() => mudarMes(1)}
+                  className="p-2 rounded-xl hover:bg-slate-100 text-slate-600"
+                  aria-label="Próximo mês"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
               </div>
-              <p className="text-2xl font-bold text-rose-600 mt-2">
-                {formatarMoeda(totalDespesas)}
-              </p>
-            </div>
 
-            <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs">
-              <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
-                <span>Saldo do Mês</span>
-                <PiggyBank className="w-4 h-4 text-slate-600" />
-              </div>
-              <p
-                className={`text-2xl font-bold mt-2 ${
-                  saldo >= 0 ? 'text-slate-900' : 'text-rose-600'
-                }`}
+              <button
+                onClick={repetirRecorrentesMesAnterior}
+                disabled={repetindo}
+                title="Copia todos os lançamentos marcados como recorrentes do mês passado"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition"
               >
-                {formatarMoeda(saldo)}
+                {repetindo ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Repeat className="w-4 h-4 text-emerald-600" />
+                )}
+                Repetir recorrentes
+              </button>
+
+              <button
+                onClick={abrirModalNovo}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition shadow-xs"
+              >
+                <Plus className="w-4 h-4" />
+                Novo lançamento
+              </button>
+            </div>
+          </div>
+
+          {/* Cards de Resumo */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+              <p className="text-xs text-slate-500">Saldo do mês</p>
+              <p className="text-2xl font-bold text-slate-900 mt-1">
+                {formatarMoeda(resumo.saldo)}
+              </p>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+              <p className="text-xs text-slate-500">Receitas</p>
+              <p className="text-2xl font-bold text-emerald-600 mt-1">
+                {formatarMoeda(resumo.receitas)}
+              </p>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+              <p className="text-xs text-slate-500">Despesas</p>
+              <p className="text-2xl font-bold text-rose-600 mt-1">
+                {formatarMoeda(resumo.despesas)}
+              </p>
+            </div>
+
+            <div className="bg-white border border-amber-200 rounded-2xl p-4 shadow-xs">
+              <p className="text-xs text-amber-700 font-medium">A receber (empréstimos)</p>
+              <p className="text-2xl font-bold text-amber-600 mt-1">
+                {formatarMoeda(resumo.aReceber)}
               </p>
             </div>
           </div>
 
-          {/* Dica Inteligente */}
-          <div className="bg-emerald-50/80 border border-emerald-200/70 p-4 rounded-2xl flex items-start gap-3">
-            <Lightbulb className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
-            <p className="text-sm text-emerald-900 font-medium">{dicaFinanceira}</p>
-          </div>
+          {/* Lista de Lançamentos */}
+          <div className="bg-white border border-slate-200 rounded-3xl p-5 shadow-xs space-y-3">
+            <h2 className="text-sm font-bold text-slate-800">Lançamentos do mês</h2>
 
-          {/* Formulário de Nova Transação */}
-          <form
-            onSubmit={adicionarTransacao}
-            className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-4"
-          >
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <h3 className="font-bold text-slate-900">Novo Registo</h3>
-              <div className="flex bg-slate-100 p-1 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => handleTrocarTipo('despesa')}
-                  className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                    tipo === 'despesa'
-                      ? 'bg-white text-rose-600 shadow-xs'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  Despesa
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleTrocarTipo('receita')}
-                  className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                    tipo === 'receita'
-                      ? 'bg-white text-emerald-600 shadow-xs'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  Receita
-                </button>
+            {carregando ? (
+              <div className="flex justify-center py-14 text-slate-400">
+                <Loader2 className="w-6 h-6 animate-spin" />
               </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <div>
-                <label className="text-xs font-semibold text-slate-600">Descrição</label>
-                <input
-                  type="text"
-                  required
-                  value={descricao}
-                  onChange={(e) => setDescricao(e.target.value)}
-                  placeholder={tipo === 'despesa' ? 'Ex: Supermercado' : 'Ex: Salário'}
-                  className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-600">Valor (R$)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  required
-                  value={valor}
-                  onChange={(e) => setValor(e.target.value)}
-                  placeholder="0,00"
-                  className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-600">Categoria</label>
-                <select
-                  value={categoria}
-                  onChange={(e) => setCategoria(e.target.value)}
-                  className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white"
-                >
-                  {categoriasAtuais.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-600">Data</label>
-                <input
-                  type="date"
-                  required
-                  value={dataTransacao}
-                  onChange={(e) => setDataTransacao(e.target.value)}
-                  className="w-full mt-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={salvando}
-              className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
-            >
-              <Plus className="w-4 h-4" />
-              Adicionar {tipo === 'despesa' ? 'Despesa' : 'Receita'}
-            </button>
-          </form>
-
-          {/* Lista + Gráfico */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-3">
-              <h3 className="font-bold text-slate-900">Movimentos do Mês</h3>
-              {transacoes.length === 0 ? (
-                <p className="text-sm text-slate-400 py-8 text-center">
-                  Nenhum movimento registado neste mês.
+            ) : transacoes.length === 0 ? (
+              <div className="text-center py-14 space-y-2">
+                <Wallet className="w-8 h-8 text-slate-300 mx-auto" />
+                <p className="text-sm font-medium text-slate-600">
+                  Nenhum lançamento neste mês
                 </p>
-              ) : (
-                <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
-                  {transacoes.map((t) => (
+                <p className="text-xs text-slate-400">
+                  Adicione um novo lançamento ou clique em &quot;Repetir recorrentes&quot;.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {transacoes.map((t) => {
+                  const ehReceita = t.tipo === 'receita';
+                  const ehAReceber = t.status === 'a_receber';
+
+                  return (
                     <div
                       key={t.id}
-                      className="flex items-center justify-between p-3 rounded-2xl bg-slate-50"
+                      className="flex flex-wrap items-center justify-between gap-3 py-3.5"
                     >
-                      <div>
-                        <p className="text-sm font-semibold text-slate-800">{t.descricao}</p>
-                        <p className="text-xs text-slate-500">
-                          {t.categoria} • {t.data}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <span
-                          className={`text-sm font-bold ${
-                            t.tipo === 'receita' ? 'text-emerald-600' : 'text-rose-600'
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={`w-9 h-9 rounded-2xl flex items-center justify-center shrink-0 ${
+                            ehAReceber
+                              ? 'bg-amber-50 text-amber-600'
+                              : ehReceita
+                              ? 'bg-emerald-50 text-emerald-600'
+                              : 'bg-rose-50 text-rose-600'
                           }`}
                         >
-                          {t.tipo === 'receita' ? '+' : '-'} {formatarMoeda(Number(t.valor))}
+                          {ehAReceber ? (
+                            <Clock className="w-5 h-5" />
+                          ) : ehReceita ? (
+                            <ArrowUpCircle className="w-5 h-5" />
+                          ) : (
+                            <ArrowDownCircle className="w-5 h-5" />
+                          )}
+                        </div>
+
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-semibold text-slate-800 truncate">
+                              {t.descricao}
+                            </p>
+                            {t.recorrente && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">
+                                <Repeat className="w-2.5 h-2.5" />
+                                Recorrente
+                              </span>
+                            )}
+                            {ehAReceber && (
+                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700">
+                                A receber
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-500">
+                            {t.categoria} · {formatarDataBR(t.data)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-sm font-bold mr-2 ${
+                            ehAReceber
+                              ? 'text-amber-600'
+                              : ehReceita
+                              ? 'text-emerald-600'
+                              : 'text-rose-600'
+                          }`}
+                        >
+                          {ehReceita ? '+' : ehAReceber ? '' : '-'} {formatarMoeda(t.valor)}
                         </span>
+
+                        {ehAReceber && (
+                          <button
+                            onClick={() => marcarComoRecebido(t)}
+                            title="Marcar como recebido"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 text-[11px] font-semibold hover:bg-emerald-100 transition"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Recebido
+                          </button>
+                        )}
+
                         <button
-                          onClick={() => removerTransacao(t.id)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                          onClick={() => abrirModalEditar(t)}
+                          className="p-1.5 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition"
+                          aria-label="Editar lançamento"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+
+                        <button
+                          onClick={() => excluirTransacao(t.id)}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                          aria-label="Excluir lançamento"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-3">
-              <h3 className="font-bold text-slate-900">Despesas por Categoria</h3>
-              {dadosGrafico.length === 0 ? (
-                <p className="text-sm text-slate-400 py-8 text-center">
-                  Adiciona despesas para ver o gráfico de distribuição.
-                </p>
-              ) : (
-                <div className="h-64 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={dadosGrafico}
-                        dataKey="value"
-                        nameKey="name"
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={50}
-                        outerRadius={80}
-                        paddingAngle={3}
-                      >
-                        {dadosGrafico.map((entry, index) => (
-                          <Cell
-                            key={entry.name}
-                            fill={CORES_GRAFICO[index % CORES_GRAFICO.length]}
-                          />
-                        ))}
-                      </Pie>
-                      <Tooltip formatter={(val: unknown) => formatarMoeda(Number(val))} />
-                      <Legend />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
+
+        {/* Modal Criar / Editar Lançamento */}
+        {modalAberto && (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-3xl w-full max-w-md shadow-xl border border-slate-200 p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-bold text-slate-900">
+                  {editandoId ? 'Editar lançamento' : 'Novo lançamento'}
+                </h3>
+                <button
+                  onClick={() => setModalAberto(false)}
+                  className="p-2 rounded-xl hover:bg-slate-100 text-slate-500"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={salvarTransacao} className="space-y-3.5">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTipo('despesa');
+                      setCategoria('Alimentação');
+                    }}
+                    className={`py-2 rounded-xl text-xs font-semibold border transition ${
+                      tipo === 'despesa'
+                        ? 'bg-rose-50 border-rose-300 text-rose-700'
+                        : 'bg-white border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    Despesa
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTipo('receita');
+                      setCategoria('Salário');
+                    }}
+                    className={`py-2 rounded-xl text-xs font-semibold border transition ${
+                      tipo === 'receita'
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                        : 'bg-white border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    Receita
+                  </button>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Descrição
+                  </label>
+                  <input
+                    required
+                    value={descricao}
+                    onChange={(e) => setDescricao(e.target.value)}
+                    placeholder="Ex.: Supermercado, Empréstimo Brandão..."
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Valor (R$)
+                    </label>
+                    <input
+                      required
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      value={valor}
+                      onChange={(e) => setValor(e.target.value)}
+                      placeholder="0,00"
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Data
+                    </label>
+                    <input
+                      required
+                      type="date"
+                      value={data}
+                      onChange={(e) => setData(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Categoria
+                    </label>
+                    <select
+                      value={categoria}
+                      onChange={(e) => setCategoria(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                    >
+                      {categoriasAtuais.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Status
+                    </label>
+                    <select
+                      value={status}
+                      onChange={(e) => setStatus(e.target.value as StatusTransacao)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                    >
+                      <option value="pago">Pago / Recebido</option>
+                      <option value="a_receber">A receber (empréstimo)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={recorrente}
+                    onChange={(e) => setRecorrente(e.target.checked)}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  Lançamento recorrente (repete todo mês)
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={salvando}
+                  className="w-full py-2.5 rounded-2xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50 transition inline-flex items-center justify-center gap-2 mt-2"
+                >
+                  {salvando && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {editandoId ? 'Salvar alterações' : 'Adicionar lançamento'}
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
       </AppShell>
     </AuthGuard>
   );
