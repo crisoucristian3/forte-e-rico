@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
-import { LayoutDashboard, Flame, Wallet, LogOut, Sparkles, GraduationCap, BarChart3 } from 'lucide-react';
+import { LayoutDashboard, Flame, Wallet, LogOut, Sparkles, GraduationCap, BarChart3,CheckSquare } from 'lucide-react';
 
 const LINKS = [
   { href: '/', label: 'Visão Geral', icon: LayoutDashboard },
@@ -11,6 +11,7 @@ const LINKS = [
   { href: '/rico', label: 'Rico (Finanças)', icon: Wallet },
   { href: '/estudos', label: 'Estudos (Acadêmico)', icon: GraduationCap },
   { href: '/relatorios', label: 'Relatórios', icon: BarChart3 },
+  { href: '/habitos', label: 'Hábitos', icon: CheckSquare },
 ];
   
 
