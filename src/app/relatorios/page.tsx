@@ -18,6 +18,8 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  ArrowDownRight,
+  ArrowUpRight,
   BarChart3,
   BookOpen,
   Flame,
@@ -62,9 +64,10 @@ function formatarISO(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-function formatarDiaCurto(iso: string): string {
-  const [, m, d] = iso.split('-');
-  return `${d}/${m}`;
+function formatarDataBR(iso: string): string {
+  if (!iso || !iso.includes('-')) return iso;
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
 }
 
 function formatarMoeda(valor: number): string {
@@ -81,7 +84,6 @@ function calcularStreak(datasUnicas: string[], hojeISO: string): number {
   const [y, m, d] = hojeISO.split('-').map(Number);
   const cursor = new Date(y, m - 1, d);
 
-  // Se hoje ainda não teve atividade, começa verificando ontem
   if (!setDatas.has(formatarISO(cursor))) {
     cursor.setDate(cursor.getDate() - 1);
   }
@@ -101,6 +103,7 @@ export default function RelatoriosPage() {
 
   const [refeicoes, setRefeicoes] = useState<RefeicaoRow[]>([]);
   const [financeiro, setFinanceiro] = useState<FinanceiroRow[]>([]);
+  const [despesasMesAnterior, setDespesasMesAnterior] = useState(0);
   const [estudos, setEstudos] = useState<EstudoRow[]>([]);
 
   useEffect(() => {
@@ -123,44 +126,18 @@ export default function RelatoriosPage() {
       inicio.setDate(1);
     }
 
+    // Mesmo recorte do mês anterior (do dia 01 até o mesmo dia do mês passado)
+    const inicioMesAnterior = new Date(y, m - 2, 1);
+    const ultimoDiaMesAnterior = new Date(y, m - 1, 0).getDate();
+    const fimMesAnterior = new Date(y, m - 2, Math.min(d, ultimoDiaMesAnterior));
+
     return {
       inicioISO: formatarISO(inicio),
       fimISO: formatarISO(fim),
+      inicioMesAnteriorISO: formatarISO(inicioMesAnterior),
+      fimMesAnteriorISO: formatarISO(fimMesAnterior),
     };
   }, [hojeISO, periodo]);
-
-  const carregarFinanceiro = useCallback(
-    async (userId: string, inicioISO: string, fimISO: string): Promise<FinanceiroRow[]> => {
-      // Tenta os nomes de tabela mais comuns no módulo Rico
-      const tabelas = ['transacoes', 'financas', 'despesas'];
-      for (const tabela of tabelas) {
-        const { data, error } = await supabase
-          .from(tabela)
-          .select('*')
-          .eq('user_id', userId)
-          .gte('data', inicioISO)
-          .lte('data', fimISO);
-
-        if (!error && data) {
-          return (data as Record<string, unknown>[]).map((row) => {
-            const tipoRaw = String(row.tipo || 'despesa').toLowerCase();
-            const ehReceita =
-              tipoRaw.includes('receita') ||
-              tipoRaw.includes('entrada') ||
-              tipoRaw === 'income';
-            return {
-              data: String(row.data || ''),
-              valor: Math.abs(Number(row.valor ?? row.amount ?? 0)),
-              tipo: ehReceita ? 'receita' : 'despesa',
-              categoria: String(row.categoria || 'Outros'),
-            };
-          });
-        }
-      }
-      return [];
-    },
-    []
-  );
 
   const carregarDados = useCallback(async () => {
     if (!intervalo) return;
@@ -174,7 +151,7 @@ export default function RelatoriosPage() {
       return;
     }
 
-    const [resForte, resEstudos, dadosRico] = await Promise.all([
+    const [resForte, resEstudos, resFinancas, resFinancasAnterior] = await Promise.all([
       supabase
         .from('refeicao_itens')
         .select('data, calorias, proteinas, carboidratos, gorduras')
@@ -187,20 +164,55 @@ export default function RelatoriosPage() {
         .eq('user_id', user.id)
         .gte('data', intervalo.inicioISO)
         .lte('data', intervalo.fimISO),
-      carregarFinanceiro(user.id, intervalo.inicioISO, intervalo.fimISO),
+      supabase
+        .from('transacoes')
+        .select('data, valor, tipo, categoria')
+        .eq('user_id', user.id)
+        .gte('data', intervalo.inicioISO)
+        .lte('data', intervalo.fimISO),
+      supabase
+        .from('transacoes')
+        .select('valor, tipo')
+        .eq('user_id', user.id)
+        .gte('data', intervalo.inicioMesAnteriorISO)
+        .lte('data', intervalo.fimMesAnteriorISO),
     ]);
 
     setRefeicoes((resForte.data as RefeicaoRow[]) || []);
     setEstudos((resEstudos.data as EstudoRow[]) || []);
-    setFinanceiro(dadosRico);
+
+    const finNormalizado: FinanceiroRow[] = ((resFinancas.data as Record<string, unknown>[]) || []).map(
+      (row) => {
+        const tipoRaw = String(row.tipo || 'despesa').toLowerCase();
+        const ehReceita = tipoRaw.includes('receita') || tipoRaw.includes('entrada');
+        return {
+          data: String(row.data || ''),
+          valor: Math.abs(Number(row.valor || 0)),
+          tipo: ehReceita ? 'receita' : 'despesa',
+          categoria: String(row.categoria || 'Outros'),
+        };
+      }
+    );
+    setFinanceiro(finNormalizado);
+
+    const despAnt = ((resFinancasAnterior.data as Record<string, unknown>[]) || []).reduce(
+      (acc, row) => {
+        const tipoRaw = String(row.tipo || 'despesa').toLowerCase();
+        const ehReceita = tipoRaw.includes('receita') || tipoRaw.includes('entrada');
+        return ehReceita ? acc : acc + Math.abs(Number(row.valor || 0));
+      },
+      0
+    );
+    setDespesasMesAnterior(despAnt);
+
     setCarregando(false);
-  }, [intervalo, carregarFinanceiro]);
+  }, [intervalo]);
 
   useEffect(() => {
     carregarDados();
   }, [carregarDados]);
 
-  // --- ANALYTICS FORTE ---
+  // --- ANALYTICS FORTE (só dias fechados + faixa meta ±10%) ---
   const forteStats = useMemo(() => {
     const porDia: Record<string, number> = {};
     let prot = 0;
@@ -216,14 +228,21 @@ export default function RelatoriosPage() {
 
     const diasOrdenados = Object.keys(porDia).sort();
     const serieCalorias = diasOrdenados.map((dt) => ({
-      dia: formatarDiaCurto(dt),
+      dia: formatarDataBR(dt),
       calorias: Math.round(porDia[dt]),
     }));
 
-    const diasRegistrados = diasOrdenados.length;
-    const totalKcal = diasOrdenados.reduce((acc, dt) => acc + porDia[dt], 0);
-    const mediaDiaria = diasRegistrados > 0 ? Math.round(totalKcal / diasRegistrados) : 0;
-    const diasNoDeficit = diasOrdenados.filter((dt) => porDia[dt] <= metaCalorias).length;
+    // Exclui o dia de hoje (ainda em andamento) da média e da contagem de acertos
+    const diasFechados = diasOrdenados.filter((dt) => dt < hojeISO);
+    const totalKcalFechados = diasFechados.reduce((acc, dt) => acc + porDia[dt], 0);
+    const mediaDiaria =
+      diasFechados.length > 0 ? Math.round(totalKcalFechados / diasFechados.length) : 0;
+
+    const limiteMin = Math.round(metaCalorias * 0.9);
+    const limiteMax = Math.round(metaCalorias * 1.1);
+    const diasNaFaixa = diasFechados.filter(
+      (dt) => porDia[dt] >= limiteMin && porDia[dt] <= limiteMax
+    ).length;
 
     const macrosPie = [
       { name: 'Proteínas (g)', value: Math.round(prot) },
@@ -231,8 +250,16 @@ export default function RelatoriosPage() {
       { name: 'Gorduras (g)', value: Math.round(gord) },
     ].filter((m) => m.value > 0);
 
-    return { serieCalorias, mediaDiaria, diasNoDeficit, diasRegistrados, macrosPie };
-  }, [refeicoes, metaCalorias]);
+    return {
+      serieCalorias,
+      mediaDiaria,
+      diasNaFaixa,
+      totalDiasFechados: diasFechados.length,
+      limiteMin,
+      limiteMax,
+      macrosPie,
+    };
+  }, [refeicoes, metaCalorias, hojeISO]);
 
   // --- ANALYTICS RICO ---
   const ricoStats = useMemo(() => {
@@ -250,7 +277,11 @@ export default function RelatoriosPage() {
     }
 
     const saldo = receitas - despesas;
-    const taxaEconomia = receitas > 0 ? Math.round((saldo / receitas) * 100) : 0;
+    const diferencaAnterior = despesas - despesasMesAnterior;
+    const variacaoPct =
+      despesasMesAnterior > 0
+        ? Math.round((diferencaAnterior / despesasMesAnterior) * 100)
+        : null;
 
     const comparativo = [
       { nome: 'Receitas', valor: Number(receitas.toFixed(2)) },
@@ -262,8 +293,16 @@ export default function RelatoriosPage() {
       .sort((a, b) => b.valor - a.valor)
       .slice(0, 6);
 
-    return { receitas, despesas, saldo, taxaEconomia, comparativo, rankingCategorias };
-  }, [financeiro]);
+    return {
+      receitas,
+      despesas,
+      saldo,
+      diferencaAnterior,
+      variacaoPct,
+      comparativo,
+      rankingCategorias,
+    };
+  }, [financeiro, despesasMesAnterior]);
 
   // --- ANALYTICS ESTUDOS ---
   const estudosStats = useMemo(() => {
@@ -315,11 +354,13 @@ export default function RelatoriosPage() {
                 Relatórios &amp; Analytics
               </h1>
               <p className="text-sm text-slate-500">
-                Acompanhe sua evolução em saúde, finanças e estudos em um só lugar
+                {intervalo
+                  ? `Período: ${formatarDataBR(intervalo.inicioISO)} até ${formatarDataBR(intervalo.fimISO)}`
+                  : 'Acompanhe sua evolução em saúde, finanças e estudos'}
               </p>
             </div>
 
-            <div className="inline-flex bg-white border border-slate-200 rounded-2xl p-1 shadow-sm self-start">
+            <div className="inline-flex bg-white border border-slate-200 rounded-2xl p-1 shadow-xs self-start">
               {(
                 [
                   { id: '7d', label: '7 dias' },
@@ -357,21 +398,36 @@ export default function RelatoriosPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
-                    <p className="text-xs text-slate-500">Média diária</p>
+                    <p className="text-xs text-slate-500">Média diária (dias fechados)</p>
                     <p className="text-2xl font-bold text-slate-900">
-                      {forteStats.mediaDiaria} <span className="text-sm font-normal text-slate-500">kcal</span>
+                      {forteStats.mediaDiaria}{' '}
+                      <span className="text-sm font-normal text-slate-500">kcal</span>
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Hoje não entra na média
                     </p>
                   </div>
+
                   <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
-                    <p className="text-xs text-slate-500">Dias dentro da meta ({metaCalorias} kcal)</p>
+                    <p className="text-xs text-slate-500">
+                      Dias na faixa ({forteStats.limiteMin}–{forteStats.limiteMax} kcal)
+                    </p>
                     <p className="text-2xl font-bold text-emerald-600">
-                      {forteStats.diasNoDeficit} / {forteStats.diasRegistrados}
+                      {forteStats.diasNaFaixa} / {forteStats.totalDiasFechados}
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Meta ±10% · apenas dias fechados
                     </p>
                   </div>
+
                   <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
                     <p className="text-xs text-slate-500">Meta diária atual</p>
                     <p className="text-2xl font-bold text-slate-900">
-                      {metaCalorias} <span className="text-sm font-normal text-slate-500">kcal</span>
+                      {metaCalorias}{' '}
+                      <span className="text-sm font-normal text-slate-500">kcal</span>
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Faixa ideal: {forteStats.limiteMin} a {forteStats.limiteMax} kcal
                     </p>
                   </div>
                 </div>
@@ -390,14 +446,19 @@ export default function RelatoriosPage() {
                         <ResponsiveContainer width="100%" height="100%">
                           <LineChart data={forteStats.serieCalorias}>
                             <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                            <XAxis dataKey="dia" tick={{ fontSize: 12 }} />
+                            <XAxis dataKey="dia" tick={{ fontSize: 11 }} />
                             <YAxis tick={{ fontSize: 12 }} />
                             <Tooltip />
                             <ReferenceLine
                               y={metaCalorias}
                               stroke="#ef4444"
                               strokeDasharray="4 4"
-                              label={{ value: 'Meta', position: 'insideTopRight', fill: '#ef4444', fontSize: 11 }}
+                              label={{
+                                value: 'Meta',
+                                position: 'insideTopRight',
+                                fill: '#ef4444',
+                                fontSize: 11,
+                              }}
                             />
                             <Line
                               type="monotone"
@@ -461,17 +522,44 @@ export default function RelatoriosPage() {
                       {formatarMoeda(ricoStats.receitas)}
                     </p>
                   </div>
+
                   <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
                     <p className="text-xs text-slate-500">Despesas no período</p>
                     <p className="text-2xl font-bold text-rose-600">
                       {formatarMoeda(ricoStats.despesas)}
                     </p>
                   </div>
+
                   <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
-                    <p className="text-xs text-slate-500">Taxa de economia</p>
-                    <p className="text-2xl font-bold text-slate-900">
-                      {ricoStats.taxaEconomia}%
+                    <p className="text-xs text-slate-500">
+                      Comparativo vs. mesmo dia do mês passado
                     </p>
+                    {ricoStats.variacaoPct === null ? (
+                      <>
+                        <p className="text-lg font-bold text-slate-800 mt-1">Sem base anterior</p>
+                        <p className="text-[11px] text-slate-400">
+                          Sem despesas registradas no mesmo período do mês passado
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p
+                          className={`text-2xl font-bold inline-flex items-center gap-1 ${
+                            ricoStats.diferencaAnterior <= 0 ? 'text-emerald-600' : 'text-rose-600'
+                          }`}
+                        >
+                          {ricoStats.diferencaAnterior <= 0 ? (
+                            <ArrowDownRight className="w-5 h-5" />
+                          ) : (
+                            <ArrowUpRight className="w-5 h-5" />
+                          )}
+                          {Math.abs(ricoStats.variacaoPct)}%
+                        </p>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          Mês passado até esta data: {formatarMoeda(despesasMesAnterior)}
+                        </p>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -548,6 +636,7 @@ export default function RelatoriosPage() {
                       {estudosStats.totalHoras}h
                     </p>
                   </div>
+
                   <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
                     <p className="text-xs text-slate-500">Taxa de conclusão</p>
                     <p className="text-2xl font-bold text-emerald-600">
@@ -557,6 +646,7 @@ export default function RelatoriosPage() {
                       </span>
                     </p>
                   </div>
+
                   <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
                     <p className="text-xs text-slate-500 flex items-center gap-1">
                       <TrendingUp className="w-3.5 h-3.5 text-amber-500" />
