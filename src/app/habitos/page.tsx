@@ -322,14 +322,14 @@ export default function HabitosPage() {
             </div>
           </div>
 
-          {/* Grade Mensal */}
-          <div className="bg-white border border-slate-200 rounded-3xl shadow-xs overflow-hidden">
+                    {/* Grade Mensal sem barra de rolagem */}
+          <div className="space-y-4">
             {carregando ? (
-              <div className="flex justify-center py-16 text-slate-400">
+              <div className="bg-white border border-slate-200 rounded-3xl flex justify-center py-16 text-slate-400">
                 <Loader2 className="w-6 h-6 animate-spin" />
               </div>
             ) : habitos.length === 0 ? (
-              <div className="text-center py-16 px-4 space-y-2">
+              <div className="bg-white border border-slate-200 rounded-3xl text-center py-16 px-4 space-y-2">
                 <Sparkles className="w-8 h-8 text-emerald-500 mx-auto" />
                 <p className="text-sm font-semibold text-slate-700">
                   Nenhum hábito cadastrado ainda
@@ -339,123 +339,89 @@ export default function HabitosPage() {
                 </p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left">
-                  <thead>
-                    <tr className="border-b border-slate-100 bg-slate-50/70">
-                      <th className="sticky left-0 z-10 bg-slate-50 px-4 py-3 text-xs font-semibold text-slate-600 min-w-[220px]">
-                        Hábito
-                      </th>
+              habitos.map((habito) => {
+                const badge = FONTE_LABEL[habito.auto_fonte];
+                const metricas = calcularMetricasHabito(habito);
+                const ehAuto = habito.auto_fonte !== 'manual';
+
+                return (
+                  <div
+                    key={habito.id}
+                    className="bg-white border border-slate-200 rounded-3xl p-5 shadow-xs space-y-4"
+                  >
+                    {/* Topo do cartão: nome + métricas + excluir */}
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-base font-bold text-slate-800">{habito.nome}</h3>
+                        <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${badge.cor}`}>
+                          {badge.label}
+                        </span>
+                        <span className="text-xs text-slate-400">
+                          {habito.frequencia_tipo === 'diario'
+                            ? 'Todo dia'
+                            : `${habito.meta_semanal}x / semana`}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-xl">
+                          {metricas.porcentagem}% no mês
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-600 bg-amber-50 px-2.5 py-1 rounded-xl">
+                          <Flame className="w-3.5 h-3.5" />
+                          {metricas.sequencia}d
+                        </span>
+                        <button
+                          onClick={() => excluirHabito(habito.id)}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                          aria-label="Excluir hábito"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Todos os dias do mês visíveis sem scroll */}
+                    <div className="grid grid-cols-7 sm:grid-cols-11 lg:flex lg:items-center lg:justify-between gap-1.5">
                       {diasNoMes.map((d) => {
+                        const marcado = estaMarcado(habito, d.iso);
                         const ehHoje = d.iso === hojeISO;
+
                         return (
-                          <th
+                          <button
                             key={d.iso}
-                            className={`px-1 py-2 text-center text-[11px] font-semibold min-w-[30px] ${
-                              ehHoje ? 'bg-emerald-100 text-emerald-800 rounded-t-lg' : 'text-slate-400'
-                            }`}
+                            type="button"
+                            disabled={ehAuto}
+                            onClick={() => alternarDia(habito, d.iso)}
+                            title={
+                              ehAuto
+                                ? `Dia ${String(d.dia).padStart(2, '0')} · Marcado automaticamente`
+                                : `Dia ${String(d.dia).padStart(2, '0')}`
+                            }
+                            className={`flex-1 h-8 rounded-lg text-[11px] font-semibold flex items-center justify-center transition ${
+                              marcado
+                                ? ehAuto
+                                  ? 'bg-indigo-600 text-white'
+                                  : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                                : ehAuto
+                                ? 'bg-slate-100 text-slate-400 cursor-default'
+                                : 'bg-slate-100 text-slate-500 hover:bg-emerald-100 hover:text-emerald-700'
+                            } ${ehHoje ? 'ring-2 ring-emerald-500 ring-offset-1' : ''}`}
                           >
-                            {String(d.dia).padStart(2, '0')}
-                          </th>
+                            {marcado ? <Check className="w-3.5 h-3.5" /> : String(d.dia).padStart(2, '0')}
+                          </button>
                         );
                       })}
-                      <th className="px-3 py-3 text-center text-xs font-semibold text-slate-600 min-w-[90px]">
-                        Mês
-                      </th>
-                      <th className="px-3 py-3 text-center text-xs font-semibold text-slate-600 min-w-[80px]">
-                        Seq.
-                      </th>
-                      <th className="px-2 py-3 w-10" />
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {habitos.map((habito) => {
-                      const badge = FONTE_LABEL[habito.auto_fonte];
-                      const metricas = calcularMetricasHabito(habito);
-                      const ehAuto = habito.auto_fonte !== 'manual';
-
-                      return (
-                        <tr key={habito.id} className="hover:bg-slate-50/50 transition">
-                          <td className="sticky left-0 z-10 bg-white px-4 py-3 border-r border-slate-100">
-                            <p className="text-sm font-semibold text-slate-800">{habito.nome}</p>
-                            <div className="flex items-center gap-1.5 mt-1">
-                              <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${badge.cor}`}>
-                                {badge.label}
-                              </span>
-                              <span className="text-[10px] text-slate-400">
-                                {habito.frequencia_tipo === 'diario'
-                                  ? 'Todo dia'
-                                  : `${habito.meta_semanal}x / semana`}
-                              </span>
-                            </div>
-                          </td>
-
-                          {diasNoMes.map((d) => {
-                            const marcado = estaMarcado(habito, d.iso);
-                            const ehHoje = d.iso === hojeISO;
-                            return (
-                              <td
-                                key={d.iso}
-                                className={`px-0.5 py-2 text-center ${ehHoje ? 'bg-emerald-50/50' : ''}`}
-                              >
-                                <button
-                                  type="button"
-                                  disabled={ehAuto}
-                                  onClick={() => alternarDia(habito, d.iso)}
-                                  title={
-                                    ehAuto
-                                      ? 'Marcado automaticamente pelo módulo'
-                                      : `Marcar dia ${d.dia}`
-                                  }
-                                  className={`w-6 h-6 rounded-lg inline-flex items-center justify-center transition ${
-                                    marcado
-                                      ? ehAuto
-                                        ? 'bg-indigo-600 text-white'
-                                        : 'bg-emerald-600 text-white hover:bg-emerald-700'
-                                      : ehAuto
-                                      ? 'bg-slate-100 text-transparent cursor-default'
-                                      : 'bg-slate-100 hover:bg-emerald-100 text-transparent'
-                                  }`}
-                                >
-                                  <Check className="w-3.5 h-3.5" />
-                                </button>
-                              </td>
-                            );
-                          })}
-
-                          <td className="px-3 py-2 text-center">
-                            <span className="text-xs font-bold text-emerald-700">
-                              {metricas.porcentagem}%
-                            </span>
-                          </td>
-
-                          <td className="px-3 py-2 text-center">
-                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-600">
-                              <Flame className="w-3.5 h-3.5" />
-                              {metricas.sequencia}d
-                            </span>
-                          </td>
-
-                          <td className="px-2 py-2 text-center">
-                            <button
-                              onClick={() => excluirHabito(habito.id)}
-                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
-                              aria-label="Excluir hábito"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                    </div>
+                  </div>
+                                );
+              })
             )}
           </div>
         </div>
 
         {/* Modal Novo Hábito */}
+
         {modalAberto && (
           <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
             <div className="bg-white rounded-3xl w-full max-w-md shadow-xl border border-slate-200 p-5 space-y-4">
