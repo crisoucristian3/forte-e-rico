@@ -69,6 +69,17 @@ function formatarDataBR(iso: string): string {
   const [y, m, d] = iso.split('-');
   return `${d}/${m}/${y}`;
 }
+function normalizarTipoRefeicao(valor: unknown): TipoRefeicao {
+  const txt = String(valor || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  if (txt.includes('cafe')) return 'cafe';
+  if (txt.includes('almoco')) return 'almoco';
+  if (txt.includes('jantar') || txt.includes('ceia')) return 'jantar';
+  return 'lanche';
+}
 
 export default function FortePage() {
   const [hojeISO, setHojeISO] = useState('');
@@ -137,7 +148,21 @@ export default function FortePage() {
         .order('created_at', { ascending: false }),
     ]);
 
-    setItens((resItens.data as RefeicaoItem[]) || []);
+        const itensNormalizados: RefeicaoItem[] = (
+      (resItens.data as Record<string, unknown>[]) || []
+    ).map((row) => ({
+      id: String(row.id),
+      data: String(row.data || ''),
+      refeicao: normalizarTipoRefeicao(row.refeicao ?? row.tipo_refeicao ?? row.tipo),
+      nome: String(row.nome ?? row.alimento ?? 'Alimento'),
+      quantidade: String(row.quantidade || '1 porção'),
+      calorias: Number(row.calorias || 0),
+      proteinas: Number(row.proteinas || 0),
+      carboidratos: Number(row.carboidratos || 0),
+      gorduras: Number(row.gorduras || 0),
+    }));
+    setItens(itensNormalizados);
+
     setFavoritas((resFav.data as RefeicaoFavorita[]) || []);
     setCarregando(false);
   }, [dataSelecionada]);
